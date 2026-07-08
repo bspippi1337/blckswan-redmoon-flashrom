@@ -1,0 +1,26 @@
+name: BLCKSWAN RED MOON FlashROM
+on:
+  workflow_dispatch:
+    inputs:
+      stock_url:
+        description: Direct URL to stock firmware zip containing product.img
+        required: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.10.2 }
+      - name: Build About APK
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Build flashable RED MOON ROM
+        run: bash scripts/build_flashrom.sh "${{ github.event.inputs.stock_url }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BLCKSWAN_OS42_RED_MOON_FASTBOOTD
+          path: |
+            out/BLCKSWAN_OS42_RED_MOON_FASTBOOTD.zip
+            out/BLCKSWAN_OS42_RED_MOON_FASTBOOTD.zip.sha256
