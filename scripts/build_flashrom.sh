@@ -1,23 +1,53 @@
 #!/usr/bin/env bash
 set -euxo pipefail
+
 STOCK_URL="${1:-}"
 [ -n "$STOCK_URL" ] || { echo "Missing stock_url workflow input"; exit 1; }
 
 sudo apt update
-sudo apt install -y unzip zip curl e2fsprogs android-sdk-libsparse-utils erofs-utils file rsync
+sudo apt install -y unzip zip curl python3 python3-pip e2fsprogs android-sdk-libsparse-utils erofs-utils file rsync protobuf-compiler
 
+python3 -m pip install --user --break-system-packages payload-dumper || true
+export PATH="$HOME/.local/bin:$PATH"
+
+rm -rf work out mnt tree
 mkdir -p work out mnt tree
+
 curl -L "$STOCK_URL" -o work/stock.zip
 unzip -oq work/stock.zip -d work/stock
-PRODUCT="$(find work/stock -type f -iname 'product.img' | head -1)"
-[ -f "$PRODUCT" ] || { echo "No product.img found"; exit 1; }
 
+echo "===== STOCK CONTENT ====="
+find work/stock -maxdepth 4 -type f | sort | tee work/stock_files.txt
+
+PRODUCT="$(find work/stock -type f \( -iname 'product.img' -o -iname 'product.img_sparsechunk.*' -o -iname 'product_*.img' \) | head -1 || true)"
+
+if [ -z "$PRODUCT" ]; then
+  PAYLOAD="$(find work/stock -type f -iname 'payload.bin' | head -1 || true)"
+  if [ -n "$PAYLOAD" ]; then
+    echo "===== PAYLOAD FOUND: $PAYLOAD ====="
+    mkdir -p work/payload_out
+    payload-dumper --partitions product --out work/payload_out "$PAYLOAD" || payload_dumper --partitions product --out work/payload_out "$PAYLOAD"
+    PRODUCT="$(find work/payload_out -type f -iname 'product.img' | head -1 || true)"
+  fi
+fi
+
+if [ -z "$PRODUCT" ]; then
+  echo "===== NO PRODUCT FOUND ====="
+  find work/stock -type f | sort
+  exit 1
+fi
+
+echo "PRODUCT=$PRODUCT"
 cp app/build/outputs/apk/debug/app-debug.apk work/BlckswanAbout.apk
 
-if file "$PRODUCT" | grep -qi sparse; then simg2img "$PRODUCT" work/product.raw.img; else cp "$PRODUCT" work/product.raw.img; fi
+if file "$PRODUCT" | grep -qi sparse; then
+  simg2img "$PRODUCT" work/product.raw.img
+else
+  cp "$PRODUCT" work/product.raw.img
+fi
 
 FS="$(file work/product.raw.img)"
-echo "$FS"
+echo "FS=$FS"
 
 if echo "$FS" | grep -qi erofs; then
   sudo mount -o loop,ro work/product.raw.img mnt
@@ -61,11 +91,7 @@ chmod +x out/flash_redmoon_fastbootd.sh
 cat > out/README_FLASH.txt <<'TXT'
 BLCKSWAN OS 42 RED MOON flashable product ROM.
 
-Flash from PC:
-1. unzip BLCKSWAN_OS42_RED_MOON_FASTBOOTD.zip
-2. ./flash_redmoon_fastbootd.sh
-
-Manual:
+Flash:
 adb reboot fastboot
 fastboot flash product product.img
 fastboot reboot
