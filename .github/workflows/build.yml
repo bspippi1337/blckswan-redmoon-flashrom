@@ -6,14 +6,14 @@ on:
       stock_url:
         description: Optional direct firmware URL
         required: false
-      release_repo:
-        description: Repo with stock firmware release
+      release_repo_url:
+        description: Full GitHub repo URL with stock firmware release
         required: false
-        default: bspippi1337/BLCKSWAN_OS42_BUILDER
+        default: https://github.com/bspippi1337/BLCKSWAN_OS42_BUILDER
       asset_regex:
         description: Firmware asset regex
         required: false
-        default: '(RETEU|XT2521|lamu|VVTA|firmware|stock|payload|super|product|BLCKSWAN_OS42_BUILDER).*\.(zip|tgz|tar\.gz)$'
+        default: '(RETEU|XT2521|lamu|VVTA|firmware|stock|payload|super|product|BUILDER).*\.(zip|tgz|tar\.gz)$'
 
 jobs:
   build:
@@ -37,26 +37,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           STOCK_URL_INPUT: ${{ github.event.inputs.stock_url }}
-          RELEASE_REPO: ${{ github.event.inputs.release_repo }}
+          RELEASE_REPO_URL: ${{ github.event.inputs.release_repo_url }}
           ASSET_REGEX: ${{ github.event.inputs.asset_regex }}
         run: |
           set -eux
+
           if [ -n "$STOCK_URL_INPUT" ]; then
             echo "STOCK_URL=$STOCK_URL_INPUT" >> "$GITHUB_ENV"
             exit 0
           fi
 
-          gh release list -R "$RELEASE_REPO" --limit 50 --json tagName \
+          RELEASE_REPO="$(echo "$RELEASE_REPO_URL" | sed -E 's#https://github.com/##; s#/$##')"
+          echo "RELEASE_REPO=$RELEASE_REPO"
+
+          gh release list --repo "$RELEASE_REPO" --limit 50 --json tagName \
             | jq -r '.[].tagName' > /tmp/tags.txt
 
           while read -r TAG; do
-            gh release view "$TAG" -R "$RELEASE_REPO" --json assets \
+            gh release view "$TAG" --repo "$RELEASE_REPO" --json assets \
               | jq -r '.assets[] | [.size,.name,.url] | @tsv'
           done < /tmp/tags.txt \
             | grep -Eiv 'RED.?MOON|MAGISK|FASTBOOTD' \
             | grep -Ei "$ASSET_REGEX" \
             | sort -nr \
             | tee /tmp/candidates.txt
+
+          echo "===== CANDIDATES ====="
+          cat /tmp/candidates.txt
 
           STOCK_URL="$(head -1 /tmp/candidates.txt | cut -f3-)"
           test -n "$STOCK_URL"
