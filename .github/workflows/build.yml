@@ -1,24 +1,75 @@
 name: BLCKSWAN RED MOON FlashROM
+
 on:
   workflow_dispatch:
     inputs:
       stock_url:
-        description: Direct URL to stock firmware zip containing product.img
-        required: true
+        description: Optional direct firmware URL
+        required: false
+      release_repo:
+        description: Repo with stock firmware release
+        required: false
+        default: bspippi1337/BLCKSWAN_OS42_BUILDER
+      asset_regex:
+        description: Firmware asset regex
+        required: false
+        default: '(RETEU|XT2521|lamu|VVTA|firmware|stock|payload|super|product|BLCKSWAN_OS42_BUILDER).*\.(zip|tgz|tar\.gz)$'
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 8.10.2 }
+      - name: Checkout forge
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Resolve stock firmware URL
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STOCK_URL_INPUT: ${{ github.event.inputs.stock_url }}
+          RELEASE_REPO: ${{ github.event.inputs.release_repo }}
+          ASSET_REGEX: ${{ github.event.inputs.asset_regex }}
+        run: |
+          set -eux
+          if [ -n "$STOCK_URL_INPUT" ]; then
+            echo "STOCK_URL=$STOCK_URL_INPUT" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          gh release list -R "$RELEASE_REPO" --limit 50 --json tagName \
+            | jq -r '.[].tagName' > /tmp/tags.txt
+
+          while read -r TAG; do
+            gh release view "$TAG" -R "$RELEASE_REPO" --json assets \
+              | jq -r '.assets[] | [.size,.name,.url] | @tsv'
+          done < /tmp/tags.txt \
+            | grep -Eiv 'RED.?MOON|MAGISK|FASTBOOTD' \
+            | grep -Ei "$ASSET_REGEX" \
+            | sort -nr \
+            | tee /tmp/candidates.txt
+
+          STOCK_URL="$(head -1 /tmp/candidates.txt | cut -f3-)"
+          test -n "$STOCK_URL"
+          echo "STOCK_URL=$STOCK_URL" >> "$GITHUB_ENV"
+
       - name: Build About APK
         run: gradle --no-daemon :app:assembleDebug
+
       - name: Build flashable RED MOON ROM
-        run: bash scripts/build_flashrom.sh "${{ github.event.inputs.stock_url }}"
-      - uses: actions/upload-artifact@v4
+        run: bash scripts/build_flashrom.sh "$STOCK_URL"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
           name: BLCKSWAN_OS42_RED_MOON_FASTBOOTD
           path: |
